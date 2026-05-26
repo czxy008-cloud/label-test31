@@ -1,0 +1,19 @@
+{
+  "name": "draw-guess-server",
+  "version": "1.0.0",
+  "description": "实时在线多人你画我猜游戏 - 后端服务",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "socket.io": "^4.7.2",
+    "pg": "^8.11.3",
+    "dotenv": "^16.3.1",
+    "uuid": "^9.0.0"
+  },
+  "license": "MIT"
+}
