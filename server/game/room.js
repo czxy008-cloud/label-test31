@@ -15,6 +15,14 @@ const RoomStatus = {
 };
 
 /**
+ * 回合阶段枚举
+ */
+const RoundPhase = {
+  DRAWING: 'drawing',
+  SHOWING: 'showing'
+};
+
+/**
  * 房间类
  */
 class Room {
@@ -43,13 +51,20 @@ class Room {
     this.scores = {};
     this.guessedPlayers = new Set();
     this.drawHistory = [];
+    this.correctGuesses = [];
+    this.roundStartTime = null;
+    this.roundPhase = RoundPhase.DRAWING;
     this.createdAt = Date.now();
+    this.disconnectTimeouts = new Map();
   }
 
   /**
    * 获取房间公共信息
    */
   getPublicInfo() {
+    // #region debug-point H2:get-public-info
+    (()=>{const fs=require('fs'),p='.dbg/round-end-reconnect-bug.env';let u='http://127.0.0.1:7778/event',s='round-end-reconnect-bug';try{const e=fs.readFileSync(p,'utf8');u=e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]||u;s=e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]||s}catch{}fetch(u,{method:'POST',body:JSON.stringify({sessionId:s,runId:'pre',hypothesisId:'H2',location:'room.js:64',msg:'[DEBUG] getPublicInfo called',data:{status:this.status,roundPhase:this.roundPhase,currentRound:this.currentRound,includingRoundPhase:false}})}).catch(()=>{})})();
+    // #endregion
     return {
       id: this.id,
       name: this.name,
@@ -63,7 +78,8 @@ class Room {
       currentWord: this.currentWord ? this.currentWord.length : null,
       playerCount: this.players.length,
       players: this.players,
-      scores: this.scores
+      scores: this.scores,
+      roundPhase: this.roundPhase
     };
   }
 
@@ -145,13 +161,29 @@ class Room {
   }
 
   /**
+   * 记录正确猜测的详细信息
+   */
+  recordCorrectGuess(playerId, playerName, score, timestamp) {
+    this.correctGuesses.push({
+      playerId,
+      playerName,
+      score,
+      timestamp: timestamp || Date.now(),
+      order: this.correctGuesses.length + 1
+    });
+  }
+
+  /**
    * 重置本轮猜测记录
    */
   resetRound() {
     this.guessedPlayers.clear();
     this.drawHistory = [];
+    this.correctGuesses = [];
     this.currentWord = null;
     this.currentDrawer = null;
+    this.roundStartTime = null;
+    this.roundPhase = RoundPhase.DRAWING;
   }
 
   /**
@@ -159,6 +191,13 @@ class Room {
    */
   isEmpty() {
     return this.players.length === 0;
+  }
+
+  cancelDisconnect(playerId) {
+    if (this.disconnectTimeouts.has(playerId)) {
+      clearTimeout(this.disconnectTimeouts.get(playerId));
+      this.disconnectTimeouts.delete(playerId);
+    }
   }
 }
 
@@ -217,4 +256,4 @@ class RoomManager {
   }
 }
 
-module.exports = { Room, RoomManager, RoomStatus };
+module.exports = { Room, RoomManager, RoomStatus, RoundPhase };

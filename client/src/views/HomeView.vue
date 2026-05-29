@@ -2,7 +2,12 @@
   <div class="home">
     <div class="home-container">
       <div class="home-header">
-        <h1 class="title">🎨 你画我猜</h1>
+        <div class="header-top">
+          <h1 class="title">🎨 你画我猜</h1>
+          <button class="btn btn-secondary gallery-btn" @click="goToGallery">
+            🖼️ 历史画廊
+          </button>
+        </div>
         <p class="subtitle">实时多人在线猜图游戏</p>
       </div>
 
@@ -181,6 +186,10 @@ const joinRoom = (roomId) => {
   router.push(`/room/${roomId}`)
 }
 
+const goToGallery = () => {
+  router.push('/gallery')
+}
+
 onMounted(() => {
   const savedName = localStorage.getItem('playerName')
   if (savedName) {
@@ -218,10 +227,24 @@ onUnmounted(() => {
   margin-bottom: 40px;
 }
 
+.header-top {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.gallery-btn {
+  position: absolute;
+  right: 20px;
+  top: 20px;
+}
+
 .title {
   font-size: 48px;
   font-weight: 700;
-  margin-bottom: 12px;
+  margin: 0;
   background: linear-gradient(135deg, var(--primary), #a855f7);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;

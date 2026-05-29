@@ -3,7 +3,7 @@
  * 负责游戏流程控制：开始游戏、切换回合、计时、结算等
  */
 
-const { RoomStatus } = require('./room');
+const { RoomStatus, RoundPhase } = require('./room');
 
 let pool = null;
 try {
@@ -58,6 +58,38 @@ async function saveRoomHistory(room) {
   } catch (e) {
     console.warn('保存房间历史失败:', e.message);
   }
+}
+
+async function saveDrawingHistory(room, roundNumber) {
+  if (!pool || !room.drawHistory || room.drawHistory.length === 0) return;
+  if (!room.currentDrawer || !room.currentWord) return;
+  
+  try {
+    const { category } = getWordCategory(room.currentWord);
+    
+    const strokeData = JSON.stringify({
+      strokes: room.drawHistory,
+      correctGuessers: room.correctGuesses,
+      canvasWidth: 800,
+      canvasHeight: 600
+    });
+    
+    await pool.query(
+      'INSERT INTO drawing_history (room_id, round_number, drawer_id, drawer_name, word, category, stroke_data) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [room.id, roundNumber, room.currentDrawer.id, room.currentDrawer.name, room.currentWord, category, strokeData]
+    );
+  } catch (e) {
+    console.warn('保存绘画历史失败:', e.message);
+  }
+}
+
+function getWordCategory(word) {
+  for (const [category, words] of Object.entries(WORD_LIBRARY)) {
+    if (words.includes(word)) {
+      return { category, word };
+    }
+  }
+  return { category: '其他', word };
 }
 
 /**
@@ -166,6 +198,7 @@ class GameManager {
 
     room.resetRound();
     room.currentDrawer = room.players[(room.currentRound - 1) % room.players.length];
+    room.roundStartTime = Date.now();
 
     const { word, category } = getRandomWord();
     room.currentWord = word;
@@ -231,7 +264,7 @@ class GameManager {
    */
   handleGuess(roomId, playerId, guess) {
     const room = this.roomManager.getRoom(roomId);
-    if (!room || room.status !== RoomStatus.PLAYING) return null;
+    if (!room || room.status !== RoomStatus.PLAYING || room.roundPhase !== RoundPhase.DRAWING) return null;
 
     const player = room.players.find(p => p.id === playerId);
     if (!player) return null;
@@ -246,8 +279,13 @@ class GameManager {
       const totalGuessers = room.players.length - 1;
       const score = Math.max(10, Math.floor(100 * (1 - (order - 1) / Math.max(1, totalGuessers))));
       room.addScore(playerId, score);
+      
+      const guessTimestamp = Date.now();
+      room.recordCorrectGuess(playerId, player.name, score, guessTimestamp);
 
-      const guessTime = room.roundDuration;
+      const guessTime = room.roundStartTime 
+        ? Math.floor((guessTimestamp - room.roundStartTime) / 1000)
+        : room.roundDuration;
 
       this.io.to(roomId).emit('guess:correct', {
         playerId: playerId,
@@ -317,16 +355,29 @@ class GameManager {
     if (!room) return;
 
     this.clearTimer(roomId);
+    room.roundPhase = RoundPhase.SHOWING;
+    
+    // #region debug-point H5:end-round-set-showing
+    (()=>{const fs=require('fs'),p='.dbg/round-end-reconnect-bug.env';let u='http://127.0.0.1:7778/event',s='round-end-reconnect-bug';try{const e=fs.readFileSync(p,'utf8');u=e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]||u;s=e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]||s}catch{}fetch(u,{method:'POST',body:JSON.stringify({sessionId:s,runId:'pre',hypothesisId:'H5',location:'game.js:353',msg:'[DEBUG] endRound called, setting SHOWING phase',data:{roomId,roundPhase:room.roundPhase,reason,currentRound:room.currentRound}})}).catch(()=>{})})();
+    // #endregion
+    
+    const guessedPlayersArray = Array.from(room.guessedPlayers);
+    const currentRoundNumber = room.currentRound;
+    
+    saveDrawingHistory(room, currentRoundNumber).catch(() => {});
 
     this.io.to(roomId).emit('round:end', {
       round: room.currentRound,
       correctAnswer: room.currentWord,
       reason: reason,
       scores: room.getScoreRankings(),
-      guessedPlayers: Array.from(room.guessedPlayers)
+      guessedPlayers: guessedPlayersArray
     });
 
     setTimeout(() => {
+      // #region debug-point H5:end-round-timeout
+      (()=>{const fs=require('fs'),p='.dbg/round-end-reconnect-bug.env';let u='http://127.0.0.1:7778/event',s='round-end-reconnect-bug';try{const e=fs.readFileSync(p,'utf8');u=e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]||u;s=e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]||s}catch{}fetch(u,{method:'POST',body:JSON.stringify({sessionId:s,runId:'pre',hypothesisId:'H5',location:'game.js:373',msg:'[DEBUG] 5s timeout reached, proceeding to next round or end',data:{roomId,currentRound:room.currentRound,totalRounds:room.totalRounds,roundPhaseBefore:room.roundPhase}})}).catch(()=>{})})();
+      // #endregion
       if (room.currentRound >= room.totalRounds) {
         this.endGame(roomId);
       } else {
@@ -372,10 +423,15 @@ class GameManager {
     if (!room || room.status !== RoomStatus.PLAYING) return;
     if (!room.currentDrawer || room.currentDrawer.id !== playerId) return;
 
-    room.drawHistory.push(data);
+    const strokeWithTimestamp = {
+      ...data,
+      timestamp: Date.now()
+    };
+    
+    room.drawHistory.push(strokeWithTimestamp);
 
     this.io.to(roomId).emit('canvas:draw', {
-      ...data,
+      ...strokeWithTimestamp,
       drawerId: playerId
     });
   }
@@ -388,7 +444,7 @@ class GameManager {
     if (!room || room.status !== RoomStatus.PLAYING) return;
     if (!room.currentDrawer || room.currentDrawer.id !== playerId) return;
 
-    room.drawHistory = [];
+    room.drawHistory.push({ type: 'clear', timestamp: Date.now() });
     this.io.to(roomId).emit('canvas:clear', {
       drawerId: playerId
     });

@@ -212,14 +212,12 @@
             <input 
               v-model="chatInput" 
               class="input"
-              placeholder="输入猜测或聊天内容..."
+              :placeholder="gamePhase === 'drawing' ? '输入猜测或聊天内容...' : '输入聊天内容...'"
               @keyup.enter="sendMessage"
-              :disabled="gamePhase === 'waiting'"
             />
             <button 
               class="btn btn-primary"
               @click="sendMessage"
-              :disabled="gamePhase === 'waiting'"
             >
               发送
             </button>
@@ -296,18 +294,14 @@ const wordHint = computed(() => {
 
 let ctx = null
 
-const goBack = () => {
-  if (socket.value) {
-    socket.value.emit('room:leave', { roomId: route.params.roomId, playerId: playerId.value })
-  }
-  router.push('/')
-}
+const CANVAS_WIDTH = 800
+const CANVAS_HEIGHT = 600
 
 const initCanvas = () => {
   if (!canvasRef.value) return
   const canvas = canvasRef.value
-  canvas.width = canvas.offsetWidth
-  canvas.height = canvas.offsetHeight
+  canvas.width = CANVAS_WIDTH
+  canvas.height = CANVAS_HEIGHT
   ctx = canvas.getContext('2d')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
@@ -317,25 +311,31 @@ const startDrawing = (e) => {
   if (!isDrawer.value || !ctx) return
   isDrawing.value = true
   const rect = canvasRef.value.getBoundingClientRect()
-  lastX.value = e.clientX - rect.left
-  lastY.value = e.clientY - rect.top
+  const scaleX = canvasRef.value.width / rect.width
+  const scaleY = canvasRef.value.height / rect.height
+  lastX.value = (e.clientX - rect.left) * scaleX
+  lastY.value = (e.clientY - rect.top) * scaleY
 }
 
 const handleTouchStart = (e) => {
   if (!isDrawer.value || !ctx) return
   const touch = e.touches[0]
   const rect = canvasRef.value.getBoundingClientRect()
+  const scaleX = canvasRef.value.width / rect.width
+  const scaleY = canvasRef.value.height / rect.height
   isDrawing.value = true
-  lastX.value = touch.clientX - rect.left
-  lastY.value = touch.clientY - rect.top
+  lastX.value = (touch.clientX - rect.left) * scaleX
+  lastY.value = (touch.clientY - rect.top) * scaleY
 }
 
 const draw = (e) => {
   if (!isDrawing.value || !isDrawer.value || !ctx) return
   
   const rect = canvasRef.value.getBoundingClientRect()
-  const x = e.clientX - rect.left
-  const y = e.clientY - rect.top
+  const scaleX = canvasRef.value.width / rect.width
+  const scaleY = canvasRef.value.height / rect.height
+  const x = (e.clientX - rect.left) * scaleX
+  const y = (e.clientY - rect.top) * scaleY
   
   ctx.beginPath()
   ctx.moveTo(lastX.value, lastY.value)
@@ -355,7 +355,8 @@ const draw = (e) => {
       toX: x / canvasRef.value.width,
       toY: y / canvasRef.value.height,
       color: currentColor.value,
-      size: currentSize.value
+      size: currentSize.value,
+      timestamp: Date.now()
     }
   })
   
@@ -368,8 +369,10 @@ const handleTouchMove = (e) => {
   
   const touch = e.touches[0]
   const rect = canvasRef.value.getBoundingClientRect()
-  const x = touch.clientX - rect.left
-  const y = touch.clientY - rect.top
+  const scaleX = canvasRef.value.width / rect.width
+  const scaleY = canvasRef.value.height / rect.height
+  const x = (touch.clientX - rect.left) * scaleX
+  const y = (touch.clientY - rect.top) * scaleY
   
   ctx.beginPath()
   ctx.moveTo(lastX.value, lastY.value)
@@ -389,7 +392,8 @@ const handleTouchMove = (e) => {
       toX: x / canvasRef.value.width,
       toY: y / canvasRef.value.height,
       color: currentColor.value,
-      size: currentSize.value
+      size: currentSize.value,
+      timestamp: Date.now()
     }
   })
   
@@ -481,6 +485,59 @@ const setupSocket = () => {
     roomInfo.value = data.room
     players.value = data.room.players
     isHostRef.value = data.room.hostId === playerId.value
+
+    // #region debug-point H2:room-joined-status
+    fetch("http://127.0.0.1:7778/event",{method:"POST",body:JSON.stringify({sessionId:"round-end-reconnect-bug",runId:"post",hypothesisId:"H2",location:"RoomView.vue:484",msg:"[DEBUG] room:joined received with fix",data:{roomStatus:data.room.status,currentRound:data.room.currentRound,roundPhase:data.room.roundPhase,gamePhaseBefore:gamePhase.value}})}).catch(()=>{});
+    // #endregion
+
+    if (data.room.status === 'playing' && data.room.currentRound > 0) {
+      if (data.room.roundPhase === 'showing') {
+        // #region debug-point H2:room-joined-set-round-end
+        fetch("http://127.0.0.1:7778/event",{method:"POST",body:JSON.stringify({sessionId:"round-end-reconnect-bug",runId:"post",hypothesisId:"H2",location:"RoomView.vue:490",msg:"[DEBUG] Setting gamePhase to round_end from room:joined",data:{roundPhase:data.room.roundPhase}})}).catch(()=>{});
+        // #endregion
+        gamePhase.value = 'round_end'
+        currentRound.value = data.room.currentRound
+      } else {
+        // #region debug-point H2:room-joined-set-drawing
+        fetch("http://127.0.0.1:7778/event",{method:"POST",body:JSON.stringify({sessionId:"round-end-reconnect-bug",runId:"post",hypothesisId:"H2",location:"RoomView.vue:490",msg:"[DEBUG] Setting gamePhase to drawing from room:joined",data:{roundPhase:data.room.roundPhase}})}).catch(()=>{});
+        // #endregion
+        gamePhase.value = 'drawing'
+        currentRound.value = data.room.currentRound
+        currentDrawer.value = data.room.currentDrawer
+        wordLength.value = data.room.currentWord || 0
+      }
+    }
+  })
+
+  socket.value.on('game:reconnect', (data) => {
+    // #region debug-point H3:game-reconnect-hardcoded
+    fetch("http://127.0.0.1:7778/event",{method:"POST",body:JSON.stringify({sessionId:"round-end-reconnect-bug",runId:"post",hypothesisId:"H3",location:"RoomView.vue:504",msg:"[DEBUG] game:reconnect received with fix",data:{roundPhase:data.roundPhase,gamePhaseBefore:gamePhase.value,remaining:data.remaining}})}).catch(()=>{});
+    // #endregion
+
+    if (data.roundPhase === 'showing') {
+      // #region debug-point H3:showing-phase-detected
+      fetch("http://127.0.0.1:7778/event",{method:"POST",body:JSON.stringify({sessionId:"round-end-reconnect-bug",runId:"post",hypothesisId:"H3",location:"RoomView.vue:510",msg:"[DEBUG] SHOWING phase detected, setting round_end",data:{roundPhase:data.roundPhase}})}).catch(()=>{});
+      // #endregion
+      gamePhase.value = 'round_end'
+      currentRound.value = data.round
+    } else {
+      gamePhase.value = 'drawing'
+      currentRound.value = data.round
+      currentDrawer.value = data.drawer
+      guessedPlayers.value = data.guessedPlayers
+      timer.value = data.remaining
+      wordLength.value = data.wordLength
+      currentWord.value = data.word || ''
+
+      nextTick(() => {
+        initCanvas()
+        if (data.drawHistory && data.drawHistory.length > 0) {
+          data.drawHistory.forEach(stroke => {
+            drawRemote(stroke)
+          })
+        }
+      })
+    }
   })
 
   socket.value.on('room:info', (info) => {
@@ -507,6 +564,14 @@ const setupSocket = () => {
     addMessage({
       type: 'system',
       message: `🎮 ${data.player.name} 加入了房间`
+    })
+  })
+
+  socket.value.on('player:reconnected', (data) => {
+    players.value = data.players
+    addMessage({
+      type: 'system',
+      message: `🔄 ${data.player.name} 重新连接了房间`
     })
   })
 
@@ -664,9 +729,23 @@ watch(gamePhase, (newPhase) => {
   }
 })
 
-onUnmounted(() => {
+let isLeavingRoom = false
+
+const leaveRoom = () => {
   if (socket.value) {
+    isLeavingRoom = true
     socket.value.emit('room:leave', { roomId: route.params.roomId, playerId: playerId.value })
+    socket.value.disconnect()
+  }
+}
+
+const goBack = () => {
+  leaveRoom()
+  router.push('/')
+}
+
+onUnmounted(() => {
+  if (socket.value && !isLeavingRoom) {
     socket.value.disconnect()
   }
 })
